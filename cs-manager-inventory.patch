@@ -1,0 +1,134 @@
+diff --git a/index.php b/index.php
+index 743f75f..a9d29ef 100644
+--- a/index.php
++++ b/index.php
+@@ -3,6 +3,9 @@
+ require_once 'config.php';
+ // Skrypt cron odpala się przy odświeżeniu, aby aktualizować statusy w tle
+ require_once 'cron.php';
++// Wycena ekwipunku (Skinport): migracja kolumn (jednorazowo) + funkcje
++require_once 'inventory.php';
++inventoryEnsureSchema($pdo);
+ 
+ // Pobranie danych
+ $stmt = $pdo->query("SELECT * FROM accounts ORDER BY id DESC");
+@@ -13,6 +16,7 @@ $totalAccounts = count($accounts);
+ $totalAmount = 0;
+ $totalEndAmount = 0;
+ $totalProfit = 0;
++$totalInvSkinport = 0;
+ $winsCount = 0;
+ $lossesCount = 0;
+ $remisCount = 0;
+@@ -23,6 +27,7 @@ foreach ($accounts as $acc) {
+     $totalAmount += $acc['amount'];
+     $totalEndAmount += $acc['end_amount'];
+     $totalProfit += $acc['profit'];
++    $totalInvSkinport += (float) ($acc['inv_skinport_pln'] ?? 0);
+ 
+     $currentResults = explode(',', $acc['result']);
+     foreach ($currentResults as $res) {
+@@ -209,7 +214,7 @@ foreach ($achievementCategories as $cat) {
+             </a>
+         </div>
+ 
+-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 pt-4">
++        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4 pt-4">
+             <div class="bg-gray-800/40 backdrop-blur-md p-4 rounded-xl border border-gray-700/60 transition-all duration-200 hover:scale-[1.02] hover:border-gray-600">
+                 <p class="text-[11px] text-gray-400 uppercase font-bold tracking-wider">Liczba Kont</p>
+                 <p class="text-2xl font-black text-blue-400 mt-1"><?= $totalAccounts ?></p>
+@@ -222,6 +227,10 @@ foreach ($achievementCategories as $cat) {
+                 <p class="text-[11px] text-emerald-400 uppercase font-bold tracking-wider">Łączny Zysk Netto</p>
+                 <p class="text-2xl font-black text-emerald-400 mt-1"><?= number_format($totalProfit, 2, ',', ' ') ?> <span class="text-xs font-normal text-emerald-500">PLN</span></p>
+             </div>
++            <div class="bg-gray-800/40 backdrop-blur-md p-4 rounded-xl border border-violet-500/20 transition-all duration-200 hover:scale-[1.02] hover:border-violet-500/40">
++                <p class="text-[11px] text-violet-400 uppercase font-bold tracking-wider">Wartość skinów</p>
++                <p class="text-2xl font-black text-violet-300 mt-1" id="total-inv-skinport"><?= number_format($totalInvSkinport, 2, ',', ' ') ?> <span class="text-xs font-normal text-gray-400">zł</span></p>
++            </div>
+             <div class="bg-gray-800/40 backdrop-blur-md p-4 rounded-xl border border-cyan-500/20 transition-all duration-200 hover:scale-[1.02] hover:bg-cyan-500/[0.02]">
+                 <p class="text-[11px] text-cyan-400 uppercase font-bold tracking-wider">Win Rate</p>
+                 <p class="text-2xl font-black text-cyan-400 mt-1"><?= $winRate ?><span class="text-xs font-normal text-cyan-500"> %</span></p>
+@@ -335,6 +344,9 @@ foreach ($achievementCategories as $cat) {
+                 Szczegółowa Ewidencja Kont
+             </h2>
+             <div class="flex items-center gap-3">
++                <button type="button" id="refresh-inv-btn" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-violet-300 transition-all whitespace-nowrap">
++                    🔄 Odśwież wartość skinów
++                </button>
+                 <input type="text" id="table-search" placeholder="Szukaj konta..." class="bg-gray-950/60 border border-gray-700 rounded-xl px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 focus:outline-none transition-all w-full sm:w-56">
+                 <span class="text-xs font-semibold px-2.5 py-1 bg-gray-800 border border-gray-700 rounded-full text-gray-400 whitespace-nowrap">SQL Database</span>
+             </div>
+@@ -347,6 +359,7 @@ foreach ($achievementCategories as $cat) {
+                         <th class="p-4">Depozyt wejściowy</th>
+                         <th class="p-4">Stan Końcowy</th>
+                         <th class="p-4">Zysk Skumulowany</th>
++                        <th class="p-4">Wartość skinów</th>
+                         <th class="p-4">Log historii zmian</th>
+                         <th class="p-4">Bieżący Status / Blokada</th>
+                         <th class="p-4 text-right">Zarządzanie</th>
+@@ -355,7 +368,7 @@ foreach ($achievementCategories as $cat) {
+                 <tbody id="accounts-tbody" class="divide-y divide-gray-800/60 bg-gray-900/20">
+                     <?php if (empty($accounts)): ?>
+                         <tr>
+-                            <td colspan="7" class="p-12 text-center text-gray-500 font-medium">
++                            <td colspan="8" class="p-12 text-center text-gray-500 font-medium">
+                                 <p class="text-base mb-1">Brak rekordów w strukturze PostgreSQL</p>
+                                 <p class="text-xs text-gray-600">Użyj bocznego formularza w celu wykonania operacji INSERT.</p>
+                             </td>
+@@ -393,6 +406,17 @@ foreach ($achievementCategories as $cat) {
+                                         <?php endforeach; ?>
+                                     </div>
+                                 </td>
++                                <td class="p-4 font-mono text-xs inv-cell" data-id="<?= $acc['id'] ?>">
++                                    <?php if ($acc['inv_updated_at'] ?? null): ?>
++                                        <div class="text-violet-300 font-bold"><?= number_format((float) $acc['inv_skinport_pln'], 2, ',', ' ') ?> zł</div>
++                                        <div class="text-gray-500 font-normal"><?= (int) $acc['inv_items'] ?> szt.<?= !empty($acc['inv_unpriced']) ? ' (bez wyceny: ' . (int) $acc['inv_unpriced'] . ')' : '' ?> &middot; <?= date('d.m H:i', strtotime($acc['inv_updated_at'])) ?></div>
++                                    <?php else: ?>
++                                        <span class="text-gray-600">&mdash;</span>
++                                    <?php endif; ?>
++                                    <?php if (!empty($acc['inv_error'])): ?>
++                                        <div class="text-rose-400 font-normal max-w-[220px] whitespace-normal"><?= htmlspecialchars($acc['inv_error']) ?></div>
++                                    <?php endif; ?>
++                                </td>
+                                 <td class="p-4">
+                                     <?php if ($acc['ban_days'] > 0 && $acc['ban_start_at']): ?>
+                                         <?php
+@@ -873,6 +897,38 @@ tabButtons.forEach(btn => {
+         window.history.replaceState({}, '', newUrl);
+     }
+ })();
++// ===== WYCENA EKWIPUNKU (Skinport) =====
++const refreshInvBtn = document.getElementById('refresh-inv-btn');
++
++if (refreshInvBtn) {
++    refreshInvBtn.addEventListener('click', async () => {
++        const cells = Array.from(document.querySelectorAll('.inv-cell'));
++        if (!cells.length) return;
++        refreshInvBtn.disabled = true;
++        refreshInvBtn.classList.add('opacity-60', 'cursor-wait');
++        let errors = 0;
++        for (let i = 0; i < cells.length; i++) {
++            const id = cells[i].dataset.id;
++            const name = cells[i].closest('tr').dataset.search || ('konto ' + id);
++            refreshInvBtn.textContent = '⏳ ' + (i + 1) + '/' + cells.length + ' - ' + name;
++            try {
++                const res = await fetch('refresh_inventory.php?id=' + id);
++                const data = await res.json();
++                if (!data.ok) {
++                    errors++;
++                    showToast(name + ': ' + data.error, 'error');
++                }
++            } catch (e) {
++                errors++;
++                showToast(name + ': błąd połączenia.', 'error');
++            }
++            await new Promise(r => setTimeout(r, 1500)); // przerwa, żeby Steam nie blokował zapytań
++        }
++        refreshInvBtn.textContent = '🔄 Odśwież wartość skinów';
++        showToast(errors ? 'Gotowe, błędy: ' + errors + '. Odświeżam stronę...' : 'Wartości skinów zaktualizowane.', errors ? 'info' : 'success');
++        setTimeout(() => window.location.reload(), 1500);
++    });
++}
+ </script>
+ </body>
+ </html>
