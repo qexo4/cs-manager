@@ -1,11 +1,13 @@
 <?php
 // =========================================================================
 // WYCENA EKWIPUNKU CS2 (Skinport) - wszystko w PLN
+// Lista przedmiotów: steamdataapi.com (Steam blokuje serwer Render). Ceny: Skinport.
 // =========================================================================
 
 const INV_APP_ID       = 730;   // CS2
 const INV_SKINPORT_TTL = 3600;  // cache listy cen Skinport (sekundy)
-const INV_MIN_INTERVAL = 60;    // min. odstęp (s) między odświeżeniami jednego konta
+const INV_MIN_INTERVAL = 600;   // min. odstęp (s) między odświeżeniami jednego konta (API i tak trzyma kopię 10 min)
+const STEAMDATA_BASE   = 'https://steamdataapi.com/api/v1'; // zewnętrzne API do ekwipunków (Render jest blokowany przez Steam)
 
 // -------------------------------------------------------------------------
 // 1. MIGRACJA: nowe kolumny w accounts
@@ -51,9 +53,10 @@ function inventoryHttpGet(string $url, array $headers = [], string $encoding = '
 }
 
 // -------------------------------------------------------------------------
-// 3. SteamID64 z linku do profilu (/profiles/7656... albo /id/vanity)
+// 3. Identyfikator konta z linku do profilu (bez pytania Steama)
+//    /profiles/7656...  -> SteamID64,  /id/nazwa -> vanity name
 // -------------------------------------------------------------------------
-function inventoryResolveSteamId(string $steamUrl): ?string
+function inventoryAccountRef(string $steamUrl): ?string
 {
     $steamUrl = trim($steamUrl);
 
@@ -64,57 +67,64 @@ function inventoryResolveSteamId(string $steamUrl): ?string
         return $steamUrl;
     }
     if (preg_match('~/id/([A-Za-z0-9_\-]+)~', $steamUrl, $m)) {
-        $res = inventoryHttpGet('https://steamcommunity.com/id/' . $m[1] . '/?xml=1');
-        if ($res['status'] === 200 && preg_match('~<steamID64>(\d{17})</steamID64>~', $res['body'], $mm)) {
-            return $mm[1];
-        }
+        return $m[1];
     }
     return null;
 }
 
 // -------------------------------------------------------------------------
-// 4. Ekwipunek CS2 -> [market_hash_name => ilość]
+// 4. Ekwipunek CS2 przez steamdataapi.com -> [market_hash_name => ilość]
+//    Klucz API: zmienna środowiskowa STEAMDATA_API_KEY (ustawiana w Render)
 // -------------------------------------------------------------------------
-function inventoryFetchItems(string $steamId64): array
+function inventoryFetchItems(string $accountRef): array
 {
-    $url = "https://steamcommunity.com/inventory/{$steamId64}/" . INV_APP_ID . "/2?l=english&count=2000";
-    $res = inventoryHttpGet($url);
+    $key = getenv('STEAMDATA_API_KEY');
+    if (!$key) {
+        throw new RuntimeException('Brak klucza API: ustaw zmienną STEAMDATA_API_KEY w Render (Environment).');
+    }
 
-    if ($res['status'] === 429) {
-        throw new RuntimeException('Steam: za dużo zapytań (429). Spróbuj za kilka minut.');
-    }
-    if (in_array($res['status'], [401, 403, 404, 500], true)) {
-        throw new RuntimeException('Steam nie zwrócił ekwipunku - ustaw ekwipunek jako publiczny w ustawieniach prywatności Steam.');
-    }
-    if ($res['status'] !== 200) {
-        throw new RuntimeException('Steam: błąd HTTP ' . $res['status'] . ' ' . $res['error']);
+    $base = getenv('STEAMDATA_BASE_URL') ?: STEAMDATA_BASE;
+    $url  = $base . '/inventory/' . rawurlencode($accountRef) . '?game=cs2';
+
+    $res = null;
+    for ($attempt = 0; $attempt < 3; $attempt++) {
+        $res = inventoryHttpGet($url, ['Authorization: Bearer ' . $key, 'Accept: application/json']);
+
+        // 503 rate_limited = chwilowe, API prosi o ponowienie za moment
+        if ($res['status'] === 503 && $attempt < 2) {
+            sleep(3);
+            continue;
+        }
+        break;
     }
 
     $data = json_decode($res['body'], true);
-    if (!is_array($data)) {
-        throw new RuntimeException('Steam: nieprawidłowa odpowiedź.');
-    }
-    if (empty($data['assets']) || empty($data['descriptions'])) {
-        return []; // pusty ekwipunek
+    $apiError = is_array($data) ? (string) ($data['error'] ?? '') : '';
+
+    switch (true) {
+        case $res['status'] === 403 && $apiError === 'inventory_private':
+            throw new RuntimeException('Ekwipunek jest prywatny - ustaw go jako publiczny w ustawieniach prywatności Steam.');
+        case $res['status'] === 401:
+            throw new RuntimeException('API odrzuciło klucz (401) - sprawdź STEAMDATA_API_KEY w Render.');
+        case $res['status'] === 429:
+            throw new RuntimeException('Limit zapytań API wyczerpany (429' . ($apiError ? ': ' . $apiError : '') . ') - sprawdź plan na steamdataapi.com.');
+        case $res['status'] === 503:
+            throw new RuntimeException('API chwilowo przeciążone (503) - spróbuj za chwilę.');
+        case $res['status'] !== 200:
+            throw new RuntimeException('API ekwipunku: błąd HTTP ' . $res['status'] . ($apiError ? ' (' . $apiError . ')' : '') . ' ' . $res['error']);
     }
 
-    $desc = [];
-    foreach ($data['descriptions'] as $d) {
-        $desc[$d['classid'] . '_' . $d['instanceid']] = $d;
+    if (!is_array($data) || !isset($data['items']) || !is_array($data['items'])) {
+        throw new RuntimeException('API ekwipunku: nieprawidłowa odpowiedź.');
     }
 
     $items = [];
-    foreach ($data['assets'] as $a) {
-        $key = $a['classid'] . '_' . $a['instanceid'];
-        if (!isset($desc[$key])) {
+    foreach ($data['items'] as $it) {
+        $name = $it['marketHashName'] ?? '';
+        if ($name === '') {
             continue;
         }
-        $d = $desc[$key];
-        if (empty($d['marketable']) || empty($d['market_hash_name'])) {
-            continue; // przedmioty bez wartości rynkowej
-        }
-        $name = $d['market_hash_name'];
-        $items[$name] = ($items[$name] ?? 0) + (int) ($a['amount'] ?? 1);
+        $items[$name] = ($items[$name] ?? 0) + 1;
     }
     return $items;
 }
@@ -188,12 +198,12 @@ function inventoryRefreshAccount(PDO $pdo, int $accountId): array
         throw new RuntimeException('Konto było odświeżone przed chwilą - poczekaj chwilę.');
     }
 
-    $steamId = inventoryResolveSteamId($acc['steam_url']);
-    if (!$steamId) {
-        throw new RuntimeException('Nie udało się ustalić SteamID z linku profilu.');
+    $ref = inventoryAccountRef($acc['steam_url']);
+    if (!$ref) {
+        throw new RuntimeException('Nie udało się odczytać SteamID z linku profilu.');
     }
 
-    $items  = inventoryFetchItems($steamId);
+    $items  = inventoryFetchItems($ref);
     $prices = inventorySkinportPrices();
 
     $total = 0.0;
