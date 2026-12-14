@@ -416,6 +416,7 @@ foreach ($achievementCategories as $cat) {
                                     <?php if (!empty($acc['inv_error'])): ?>
                                         <div class="text-rose-400 font-normal max-w-[220px] whitespace-normal"><?= htmlspecialchars($acc['inv_error']) ?></div>
                                     <?php endif; ?>
+                                    <button type="button" class="inv-one-btn mt-1 text-[11px] px-2 py-0.5 rounded-lg bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-violet-300 transition-all" data-id="<?= $acc['id'] ?>" title="Odśwież wartość skinów tego konta">🔄 Odśwież</button>
                                 </td>
                                 <td class="p-4">
                                     <?php if ($acc['ban_days'] > 0 && $acc['ban_start_at']): ?>
@@ -929,6 +930,30 @@ if (refreshInvBtn) {
         setTimeout(() => window.location.reload(), 1500);
     });
 }
+// Odświeżenie wartości skinów dla JEDNEGO konta
+document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.inv-one-btn');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const name = btn.closest('tr').dataset.search || ('konto ' + id);
+    const oldText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ Liczę...';
+    try {
+        const res = await fetch('refresh_inventory.php?id=' + id);
+        const data = await res.json();
+        if (data.ok) {
+            showToast(name + ': ' + Number(data.skinport_pln).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł', 'success');
+            setTimeout(() => window.location.reload(), 800);
+            return;
+        }
+        showToast(name + ': ' + data.error, 'error');
+    } catch (err) {
+        showToast(name + ': błąd połączenia.', 'error');
+    }
+    btn.disabled = false;
+    btn.textContent = oldText;
+});
 </script>
 </body>
 </html>
