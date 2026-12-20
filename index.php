@@ -344,9 +344,7 @@ foreach ($achievementCategories as $cat) {
                 Szczegółowa Ewidencja Kont
             </h2>
             <div class="flex items-center gap-3">
-                <button type="button" id="refresh-inv-btn" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-violet-300 transition-all whitespace-nowrap">
-                    🔄 Odśwież wartość skinów
-                </button>
+                <span class="text-[11px] text-gray-500 whitespace-nowrap" title="Wartości skinów odświeża skrypt sync_inventories.php uruchamiany na komputerze">Skiny: aktualizuje skrypt na PC</span>
                 <input type="text" id="table-search" placeholder="Szukaj konta..." class="bg-gray-950/60 border border-gray-700 rounded-xl px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 focus:outline-none transition-all w-full sm:w-56">
                 <span class="text-xs font-semibold px-2.5 py-1 bg-gray-800 border border-gray-700 rounded-full text-gray-400 whitespace-nowrap">SQL Database</span>
             </div>
@@ -416,7 +414,6 @@ foreach ($achievementCategories as $cat) {
                                     <?php if (!empty($acc['inv_error'])): ?>
                                         <div class="text-rose-400 font-normal max-w-[220px] whitespace-normal"><?= htmlspecialchars($acc['inv_error']) ?></div>
                                     <?php endif; ?>
-                                    <button type="button" class="inv-one-btn mt-1 text-[11px] px-2 py-0.5 rounded-lg bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-violet-300 transition-all" data-id="<?= $acc['id'] ?>" title="Odśwież wartość skinów tego konta">🔄 Odśwież</button>
                                 </td>
                                 <td class="p-4">
                                     <?php if ($acc['ban_days'] > 0 && $acc['ban_start_at']): ?>
@@ -898,62 +895,6 @@ tabButtons.forEach(btn => {
         window.history.replaceState({}, '', newUrl);
     }
 })();
-// ===== WYCENA EKWIPUNKU (Skinport) =====
-const refreshInvBtn = document.getElementById('refresh-inv-btn');
-
-if (refreshInvBtn) {
-    refreshInvBtn.addEventListener('click', async () => {
-        const cells = Array.from(document.querySelectorAll('.inv-cell'));
-        if (!cells.length) return;
-        refreshInvBtn.disabled = true;
-        refreshInvBtn.classList.add('opacity-60', 'cursor-wait');
-        let errors = 0;
-        for (let i = 0; i < cells.length; i++) {
-            const id = cells[i].dataset.id;
-            const name = cells[i].closest('tr').dataset.search || ('konto ' + id);
-            refreshInvBtn.textContent = '⏳ ' + (i + 1) + '/' + cells.length + ' - ' + name;
-            try {
-                const res = await fetch('refresh_inventory.php?id=' + id);
-                const data = await res.json();
-                if (!data.ok) {
-                    errors++;
-                    showToast(name + ': ' + data.error, 'error');
-                }
-            } catch (e) {
-                errors++;
-                showToast(name + ': błąd połączenia.', 'error');
-            }
-            await new Promise(r => setTimeout(r, 1500)); // przerwa, żeby Steam nie blokował zapytań
-        }
-        refreshInvBtn.textContent = '🔄 Odśwież wartość skinów';
-        showToast(errors ? 'Gotowe, błędy: ' + errors + '. Odświeżam stronę...' : 'Wartości skinów zaktualizowane.', errors ? 'info' : 'success');
-        setTimeout(() => window.location.reload(), 1500);
-    });
-}
-// Odświeżenie wartości skinów dla JEDNEGO konta
-document.addEventListener('click', async (e) => {
-    const btn = e.target.closest('.inv-one-btn');
-    if (!btn) return;
-    const id = btn.dataset.id;
-    const name = btn.closest('tr').dataset.search || ('konto ' + id);
-    const oldText = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '⏳ Liczę...';
-    try {
-        const res = await fetch('refresh_inventory.php?id=' + id);
-        const data = await res.json();
-        if (data.ok) {
-            showToast(name + ': ' + Number(data.skinport_pln).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł', 'success');
-            setTimeout(() => window.location.reload(), 800);
-            return;
-        }
-        showToast(name + ': ' + data.error, 'error');
-    } catch (err) {
-        showToast(name + ': błąd połączenia.', 'error');
-    }
-    btn.disabled = false;
-    btn.textContent = oldText;
-});
 </script>
 </body>
 </html>
