@@ -42,7 +42,7 @@ foreach ($accounts as $acc) {
     }
 
     $chartLabels[] = $acc['name'];
-    $chartData[] = $acc['profit'];
+    $chartData[] = (float) $acc['profit'];
 }
 
 $chartLabels = array_reverse($chartLabels);
@@ -156,7 +156,7 @@ foreach ($achievementCategories as $cat) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Manager Kont - CS Premium</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -331,8 +331,10 @@ foreach ($achievementCategories as $cat) {
                 </h2>
                 <span class="text-[10px] bg-gray-700/50 text-gray-300 px-2 py-1 rounded font-mono uppercase">Netto PLN</span>
             </div>
-            <div class="relative w-full flex-1 min-h-[320px] max-h-[420px]">
-                <canvas id="profitChart" class="!w-full !h-full"></canvas>
+            <div id="profitChartBox" class="relative w-full h-[380px] overflow-x-auto overflow-y-hidden">
+                <div id="profitChartInner" class="relative h-full">
+                    <canvas id="profitChart"></canvas>
+                </div>
             </div>
         </div>
     </div>
@@ -732,57 +734,6 @@ function updateBanTimers() {
 setInterval(updateBanTimers, 1000);
 updateBanTimers();
 
-// INICJALIZACJA WYKRESU O WYŻSZEJ ESTETYCE
-const ctx = document.getElementById('profitChart').getContext('2d');
-const chartLabels = <?php echo json_encode($chartLabels); ?>;
-const chartData = <?php echo json_encode($chartData); ?>;
-
-const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-gradient.addColorStop(0, 'rgba(16, 185, 129, 0.4)');
-gradient.addColorStop(1, 'rgba(16, 185, 129, 0.02)');
-
-new Chart(ctx, {
-    type: 'bar',
-    data: {
-        labels: chartLabels,
-        datasets: [{
-            label: 'Zysk Netto (PLN)',
-            data: chartData,
-            backgroundColor: gradient,
-            borderColor: '#10b981',
-            borderWidth: 2,
-            borderRadius: 8,
-            hoverBackgroundColor: 'rgba(16, 185, 129, 0.6)',
-        }]
-    },
-    options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-            legend: { display: false },
-            tooltip: {
-                backgroundColor: '#111827',
-                titleColor: '#9ca3af',
-                bodyColor: '#10b981',
-                borderColor: '#374151',
-                borderWidth: 1,
-                padding: 10,
-                displayColors: false
-            }
-        },
-        scales: {
-            y: {
-                grid: { color: 'rgba(255, 255, 255, 0.04)' },
-                ticks: { color: '#6b7280', font: { family: 'Inter' } }
-            },
-            x: {
-                grid: { display: false },
-                ticks: { color: '#6b7280', font: { family: 'Inter' } }
-            }
-        }
-    }
-});
-
 // ===== WYSZUKIWARKA W TABELI =====
 const searchInput = document.getElementById('table-search');
 const tbody = document.getElementById('accounts-tbody');
@@ -893,6 +844,81 @@ tabButtons.forEach(btn => {
         params.delete('status');
         const newUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
         window.history.replaceState({}, '', newUrl);
+    }
+})();
+</script>
+<script>
+// WYKRES: osobny blok, żeby błąd w innym miejscu strony go nie blokował
+(function () {
+    const box = document.getElementById('profitChartBox');
+    try {
+        if (typeof Chart === 'undefined') {
+            throw new Error('biblioteka Chart.js się nie wczytała (internet, adblock?)');
+        }
+        const labels = <?php echo json_encode($chartLabels, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[]'; ?>;
+        const values = <?php echo json_encode($chartData, JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '[]'; ?>;
+
+        // przy wielu kontach każdy słupek dostaje stałą szerokość, a wykres przewija się w poziomie
+        const inner = document.getElementById('profitChartInner');
+        inner.style.width = Math.max(box.clientWidth, labels.length * 36) + 'px';
+
+        const canvas = document.getElementById('profitChart');
+        const ctx = canvas.getContext('2d');
+        const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+        gradient.addColorStop(0, 'rgba(16, 185, 129, 0.4)');
+        gradient.addColorStop(1, 'rgba(16, 185, 129, 0.02)');
+
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Zysk Netto (PLN)',
+                    data: values,
+                    backgroundColor: gradient,
+                    borderColor: '#10b981',
+                    borderWidth: 2,
+                    borderRadius: 6,
+                    hoverBackgroundColor: 'rgba(16, 185, 129, 0.6)',
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: '#111827',
+                        titleColor: '#9ca3af',
+                        bodyColor: '#10b981',
+                        borderColor: '#374151',
+                        borderWidth: 1,
+                        padding: 10,
+                        displayColors: false
+                    }
+                },
+                scales: {
+                    y: {
+                        grid: { color: 'rgba(255, 255, 255, 0.04)' },
+                        ticks: { color: '#6b7280', font: { family: 'Inter' } }
+                    },
+                    x: {
+                        grid: { display: false },
+                        ticks: {
+                            color: '#6b7280',
+                            font: { family: 'Inter' },
+                            autoSkip: false,
+                            maxRotation: 90,
+                            minRotation: labels.length > 12 ? 60 : 0
+                        }
+                    }
+                }
+            }
+        });
+    } catch (err) {
+        box.innerHTML = '<div class="text-sm text-rose-400 p-4">Nie udało się narysować wykresu: ' +
+            String(err && err.message ? err.message : err).replace(/</g, '&lt;') + '</div>';
+        console.error('Wykres:', err);
     }
 })();
 </script>
